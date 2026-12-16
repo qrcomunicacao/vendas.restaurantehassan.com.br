@@ -1,31 +1,44 @@
+export type UserRole = 'admin' | 'manager' | 'viewer';
+
 export interface UserRecord {
   id: number;
+  name: string;
   email: string;
   password_hash: string;
-  role: string;
+  role: UserRole;
+  active: number;
+  token_version: number;
   created_at: string;
+  last_login_at: string | null;
 }
 
 export interface PublicUser {
   id: number;
+  name: string;
   email: string;
-  role: string;
+  role: UserRole;
+  active: boolean;
+  created_at: string;
+  last_login_at: string | null;
 }
 
 export interface SaleRowInput {
   sale_date: string; // YYYY-MM-DD
   product_code: string;
   product_name: string;
+  cfop?: string;
   seller_name: string;
   table_number: string;
   unit: string;
   quantity_millis: number;
+  unit_cents?: number;
   gross_cents: number;
   discount_cents: number;
   surcharge_cents: number;
   net_cents: number;
   service_fee_cents: number;
   total_cents: number;
+  people?: number;
 }
 
 export interface ImportRecord {
@@ -43,6 +56,7 @@ export interface ImportRecord {
   service_fee_cents: number;
   total_cents: number;
   divergence_cents: number;
+  file_hash?: string;
   status: string;
   imported_by: string;
   created_at: string;
@@ -67,6 +81,7 @@ export interface CsvPreviewSummary {
   totalCents: number;
   footerTotalCents: number | null;
   divergenceCents: number;
+  fileHash: string;
   unitsBreakdown: Array<{ unit: string; quantityMillis: number }>;
   warnings: string[];
   sampleRows: SaleRowInput[];
@@ -84,6 +99,7 @@ export interface DashboardFilters {
 export interface DashboardPayload {
   summary: {
     rowCount: number;
+    productCodesCount: number;
     grossCents: number;
     discountCents: number;
     surchargeCents: number;
@@ -160,10 +176,13 @@ export interface SystemStatus {
   hostingerConfigured: boolean;
   connected: boolean;
   errorMessage?: string;
+  mysqlWarning?: string;
+  outboundIp?: string;
   restaurantName: string;
   reportCompany: string;
   needsSetup: boolean;
   setupKeyRequired: boolean;
   totalSalesRows: number;
   totalImports: number;
+  initialSeedAvailable: boolean;
 }

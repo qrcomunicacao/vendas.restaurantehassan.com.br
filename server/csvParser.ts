@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import iconv from 'iconv-lite';
 import type { SaleRowInput } from './types.ts';
 
@@ -10,13 +11,11 @@ function normalizeText(value: string): string {
 }
 
 export function decodeCsvBuffer(buffer: Buffer): string {
-  // Check UTF-8 BOM
   if (buffer.length >= 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf) {
     return buffer.subarray(3).toString('utf8');
   }
 
   const utf8Text = buffer.toString('utf8');
-  // If UTF-8 decoding introduced replacement character U+FFFD, decode as Windows-1252 (Garçom Web default on Windows)
   if (utf8Text.includes('\uFFFD')) {
     return iconv.decode(buffer, 'win1252');
   }
@@ -24,9 +23,6 @@ export function decodeCsvBuffer(buffer: Buffer): string {
   return utf8Text;
 }
 
-/**
- * Parses Brazilian/standard currency string into exact integer cents without floating-point drift.
- */
 export function parseMoneyToCents(raw: string | undefined | null): number {
   if (!raw) return 0;
   let cleaned = raw.trim().replace(/R\$/gi, '').replace(/\s+/g, '');
@@ -44,7 +40,6 @@ export function parseMoneyToCents(raw: string | undefined | null): number {
     cleaned = cleaned.slice(1);
   }
 
-  // Handle Brazilian 1.234,56 vs US 1,234.56
   const lastComma = cleaned.lastIndexOf(',');
   const lastDot = cleaned.lastIndexOf('.');
 
@@ -52,14 +47,11 @@ export function parseMoneyToCents(raw: string | undefined | null): number {
   let fracPart = '00';
 
   if (lastComma > lastDot) {
-    // Brazilian format: comma is decimal separator
     intPart = cleaned.slice(0, lastComma).replace(/\./g, '').replace(/\D/g, '') || '0';
     fracPart = cleaned.slice(lastComma + 1).replace(/\D/g, '');
   } else if (lastDot > lastComma) {
     const afterDot = cleaned.slice(lastDot + 1);
     if (afterDot.length === 3 && lastComma === -1 && !cleaned.includes(',')) {
-      // Ambiguous thousands separator like "1.250" -> check if decimal or thousands
-      // In financial reports cents always have 2 digits, unless it's integer reais with thousand dot
       intPart = cleaned.replace(/\./g, '').replace(/\D/g, '') || '0';
       fracPart = '00';
     } else {
@@ -78,9 +70,6 @@ export function parseMoneyToCents(raw: string | undefined | null): number {
   return negative ? -total : total;
 }
 
-/**
- * Parses quantity string into integer thousandths (milésimos).
- */
 export function parseQuantityToMillis(raw: string | undefined | null): number {
   if (!raw) return 0;
   let cleaned = raw.trim().replace(/\s+/g, '');
@@ -116,12 +105,12 @@ export function parseQuantityToMillis(raw: string | undefined | null): number {
 
 export function parseBrazilianDate(raw: string): string | null {
   const trimmed = raw.trim();
-  const brMatch = trimmed.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+  const brMatch = trimmed.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
   if (brMatch) {
     const [, dd, mm, yyyy] = brMatch;
     return `${yyyy}-${mm}-${dd}`;
   }
-  const isoMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const isoMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (isoMatch) {
     return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
   }
@@ -164,9 +153,12 @@ function detectDelimiter(lines: string[]): string {
 }
 
 interface ColumnMap {
+  isGuardiaoLayout: boolean;
   dateIdx: number;
   codeIdx: number;
   productIdx: number;
+  cfopIdx: number;
+  unitPriceIdx: number;
   sellerIdx: number;
   tableIdx: number;
   unitIdx: number;
@@ -176,17 +168,23 @@ interface ColumnMap {
   surchargeIdx: number;
   netIdx: number;
   serviceIdx: number;
+  peopleIdx: number;
   totalIdx: number;
   hasHourColumn: boolean;
 }
 
 function matchHeaderColumns(cells: string[]): ColumnMap | null {
   const norm = cells.map(normalizeText);
-  const findCol = (candidates: string[]): number => {
+  const findExact = (candidates: string[]): number => {
     for (const candidate of candidates) {
       const idx = norm.findIndex((c) => c === candidate);
       if (idx !== -1) return idx;
     }
+    return -1;
+  };
+  const findCol = (candidates: string[]): number => {
+    const exact = findExact(candidates);
+    if (exact !== -1) return exact;
     for (const candidate of candidates) {
       const idx = norm.findIndex((c) => c.includes(candidate));
       if (idx !== -1) return idx;
@@ -194,28 +192,43 @@ function matchHeaderColumns(cells: string[]): ColumnMap | null {
     return -1;
   };
 
+  // Detect exact Guardião/Garçom Web homologated layout from parser.php
+  const hasSubtotal = findExact(['subtotal']) !== -1;
+  const hasTotalComServico = findCol(['t.com servico', 't. com servico', 'total com servico', 'total c/ servico']) !== -1;
+  const hasGuardiaoTotalAsNet = hasSubtotal && hasTotalComServico && findExact(['total']) !== -1;
+
   const dateIdx = findCol(['data', 'dt. venda', 'dt venda', 'data venda', 'emissao']);
   const productIdx = findCol(['produto', 'descricao', 'item', 'mercadoria']);
-  const qtyIdx = findCol(['qtde', 'qtd', 'quantidade']);
+  const qtyIdx = findCol(['qtd', 'qtde', 'quantidade']);
 
   if (dateIdx === -1 || productIdx === -1) {
     return null;
   }
 
   return {
+    isGuardiaoLayout: hasGuardiaoTotalAsNet,
     dateIdx,
     codeIdx: findCol(['codigo', 'cod.', 'cod produto', 'cod']),
     productIdx,
+    cfopIdx: findExact(['cfop']),
+    unitPriceIdx: findCol(['valor unitario', 'vl. unitario', 'preco unitario']),
     sellerIdx: findCol(['vendedor', 'garcom', 'atendente', 'funcionario']),
-    tableIdx: findCol(['mesa', 'comanda', 'mesa/comanda', 'cartao']),
-    unitIdx: findCol(['un', 'unidade', 'medida']),
+    tableIdx: findCol(['mesa / cartao', 'mesa/comanda', 'mesa', 'comanda', 'cartao']),
+    unitIdx: findCol(['und', 'un', 'unidade', 'medida']),
     qtyIdx,
-    grossIdx: findCol(['vendas brutas', 'valor bruto', 'vl. bruto', 'vl bruto', 'bruto', 'subtotal', 'valor']),
+    grossIdx: hasGuardiaoTotalAsNet
+      ? findExact(['subtotal'])
+      : findCol(['vendas brutas', 'valor bruto', 'vl. bruto', 'vl bruto', 'bruto', 'subtotal', 'valor']),
     discountIdx: findCol(['descontos', 'desconto', 'desc.', 'desc']),
     surchargeIdx: findCol(['acrescimos', 'acrescimo', 'acresc.', 'acresc']),
-    netIdx: findCol(['apos descontos', 'vendas apos descontos', 'valor liquido', 'vl. liquido', 'liquido']),
+    netIdx: hasGuardiaoTotalAsNet
+      ? findExact(['total'])
+      : findCol(['apos descontos', 'vendas apos descontos', 'valor liquido', 'vl. liquido', 'liquido']),
     serviceIdx: findCol(['taxa de servico', 'taxas de servico', 'tx. servico', 'servico', '10%']),
-    totalIdx: findCol(['total com servico', 'total c/ servico', 'total geral', 'valor total', 'total']),
+    peopleIdx: findCol(['nº pessoas', 'n pessoas', 'pessoas']),
+    totalIdx: hasGuardiaoTotalAsNet
+      ? findCol(['t.com servico', 't. com servico', 'total com servico', 'total c/ servico'])
+      : findCol(['total com servico', 'total c/ servico', 'total geral', 'valor total', 'total']),
     hasHourColumn: norm.some((c) => c === 'hora' || c === 'horario'),
   };
 }
@@ -235,6 +248,7 @@ export interface ParsedCsvResult {
   totalCents: number;
   footerTotalCents: number | null;
   divergenceCents: number;
+  fileHash: string;
   warnings: string[];
 }
 
@@ -242,6 +256,7 @@ export function parseGarcomWebCsv(
   buffer: Buffer,
   expectedCompany: string
 ): ParsedCsvResult {
+  const fileHash = crypto.createHash('sha256').update(buffer).digest('hex');
   const text = decodeCsvBuffer(buffer);
   const rawLines = text
     .split(/\r?\n/)
@@ -258,7 +273,7 @@ export function parseGarcomWebCsv(
   let headerIndex = -1;
   let colMap: ColumnMap | null = null;
 
-  for (let i = 0; i < Math.min(rawLines.length, 30); i++) {
+  for (let i = 0; i < Math.min(rawLines.length, 35); i++) {
     const cells = splitCsvLine(rawLines[i], delimiter);
     const matched = matchHeaderColumns(cells);
     if (matched) {
@@ -270,7 +285,7 @@ export function parseGarcomWebCsv(
 
   if (headerIndex === -1 || !colMap) {
     throw new Error(
-      'Cabeçalho da Listagem de Venda Avulso não reconhecido. Verifique se o arquivo possui as colunas Data e Produto.'
+      'Cabeçalho da Listagem de Venda Avulso não reconhecido. Verifique se o arquivo possui as colunas Data e Descrição/Produto.'
     );
   }
 
@@ -278,30 +293,25 @@ export function parseGarcomWebCsv(
     warnings.push('Coluna "Hora" detectada e ignorada conforme especificação da versão 4.0.');
   }
 
-  // Extract metadata from lines above header
   const headerMetaLines = rawLines.slice(0, headerIndex);
   let detectedCompany = '';
   let headerPeriodStart: string | null = null;
   let headerPeriodEnd: string | null = null;
 
   for (const line of headerMetaLines) {
-    const flat = line.replace(new RegExp(delimiter === ';' ? ';' : ',', 'g'), ' ').trim();
+    const flat = line.replace(new RegExp(delimiter === ';' ? ';' : ',', 'g'), ' ').replace(/\s+/g, ' ').trim();
     const normFlat = normalizeText(flat);
 
-    // Company detection
-    if (normFlat.includes('empresa:')) {
-      detectedCompany = flat.split(/empresa:/i)[1]?.trim() || '';
-    } else if (
-      expectedCompany &&
-      normFlat.includes(normalizeText(expectedCompany))
-    ) {
+    const companyMatch = flat.match(/Empresa:\s*(.+?)(?=\s{2,}|Per[ií]odo|$)/i);
+    if (companyMatch && companyMatch[1]) {
+      detectedCompany = companyMatch[1].trim();
+    } else if (expectedCompany && normFlat.includes(normalizeText(expectedCompany))) {
       detectedCompany = expectedCompany;
-    } else if (!detectedCompany && flat.length > 3 && !normFlat.includes('listagem') && !normFlat.includes('periodo') && !/\d{2}\/\d{2}\/\d{4}/.test(flat)) {
-      detectedCompany = flat;
     }
 
-    // Period extraction (dd/mm/yyyy a dd/mm/yyyy or dd/mm/yyyy ate dd/mm/yyyy or two dates)
-    const rangeMatch = flat.match(/(\d{2}\/\d{2}\/\d{4})\s*(?:a|ate|até|-|–)\s*(\d{2}\/\d{2}\/\d{4})/i);
+    const rangeMatch = flat.match(
+      /(\d{2}\/\d{2}\/\d{4})\s*(?:a|à|ate|até|-|–)\s*(\d{2}\/\d{2}\/\d{4})/i
+    );
     if (rangeMatch) {
       headerPeriodStart = parseBrazilianDate(rangeMatch[1]);
       headerPeriodEnd = parseBrazilianDate(rangeMatch[2]);
@@ -319,13 +329,21 @@ export function parseGarcomWebCsv(
 
   for (let i = headerIndex + 1; i < rawLines.length; i++) {
     const line = rawLines[i];
+    if (line.startsWith('Guardião Web Versão:') || line.startsWith('Guardiao Web Versao:')) {
+      continue;
+    }
+
     const cells = splitCsvLine(line, delimiter);
     const rawDate = cells[colMap.dateIdx] ?? '';
     const parsedDate = parseBrazilianDate(rawDate);
 
     if (!parsedDate) {
-      // Likely footer or summary line
-      footerLines.push(line);
+      // Check if it is the Guardião Web closing footer line (empty code cell + numeric qty/totals)
+      if ((cells[0] ?? '') === '' && ((colMap.qtyIdx >= 0 && cells[colMap.qtyIdx]) || (colMap.totalIdx >= 0 && cells[colMap.totalIdx]))) {
+        footerLines.push(line);
+      } else if (normalizeText(line).includes('total')) {
+        footerLines.push(line);
+      }
       continue;
     }
 
@@ -335,10 +353,14 @@ export function parseGarcomWebCsv(
     }
 
     const productCode = colMap.codeIdx >= 0 ? (cells[colMap.codeIdx] ?? '').trim() : '';
+    const cfop = colMap.cfopIdx >= 0 ? (cells[colMap.cfopIdx] ?? '').trim() : '';
     const sellerName = colMap.sellerIdx >= 0 ? (cells[colMap.sellerIdx] ?? '').trim() || 'Não informado' : 'Não informado';
     const tableNumber = colMap.tableIdx >= 0 ? (cells[colMap.tableIdx] ?? '').trim() : '';
     const unit = colMap.unitIdx >= 0 ? ((cells[colMap.unitIdx] ?? '').trim().toLowerCase() || 'un') : 'un';
     const quantityMillis = colMap.qtyIdx >= 0 ? parseQuantityToMillis(cells[colMap.qtyIdx]) : 1000;
+    const unitCents = colMap.unitPriceIdx >= 0 ? parseMoneyToCents(cells[colMap.unitPriceIdx]) : 0;
+    const peopleRaw = colMap.peopleIdx >= 0 ? (cells[colMap.peopleIdx] ?? '').trim() : '';
+    const people = /^\d+$/.test(peopleRaw) ? Number.parseInt(peopleRaw, 10) : 1;
 
     let grossCents = colMap.grossIdx >= 0 ? parseMoneyToCents(cells[colMap.grossIdx]) : 0;
     const discountCents = colMap.discountIdx >= 0 ? Math.abs(parseMoneyToCents(cells[colMap.discountIdx])) : 0;
@@ -347,7 +369,6 @@ export function parseGarcomWebCsv(
     const serviceFeeCents = colMap.serviceIdx >= 0 ? parseMoneyToCents(cells[colMap.serviceIdx]) : 0;
     let totalCents = colMap.totalIdx >= 0 ? parseMoneyToCents(cells[colMap.totalIdx]) : 0;
 
-    // Derive missing column values consistently in cents
     if (colMap.netIdx === -1) {
       netCents = grossCents - discountCents + surchargeCents;
     }
@@ -362,16 +383,19 @@ export function parseGarcomWebCsv(
       sale_date: parsedDate,
       product_code: productCode,
       product_name: productName,
+      cfop,
       seller_name: sellerName,
       table_number: tableNumber,
       unit,
       quantity_millis: quantityMillis,
+      unit_cents: unitCents,
       gross_cents: grossCents,
       discount_cents: discountCents,
       surcharge_cents: surchargeCents,
       net_cents: netCents,
       service_fee_cents: serviceFeeCents,
       total_cents: totalCents,
+      people,
     });
   }
 
@@ -379,7 +403,6 @@ export function parseGarcomWebCsv(
     throw new Error('Nenhum lançamento de venda válido foi encontrado no CSV.');
   }
 
-  // Sum totals in exact integer cents
   let grossCents = 0;
   let discountCents = 0;
   let surchargeCents = 0;
@@ -408,33 +431,22 @@ export function parseGarcomWebCsv(
     warnings.push('Período não encontrado no cabeçalho interno; utilizado o intervalo das datas dos lançamentos.');
   }
 
-  // Check footer total for divergence validation
   let footerTotalCents: number | null = null;
   for (const fline of footerLines) {
     const cells = splitCsvLine(fline, delimiter);
-    const normLine = normalizeText(fline);
-    if (
-      normLine.includes('total com servico') ||
-      normLine.includes('total geral') ||
-      normLine.startsWith('totais') ||
-      normLine.startsWith('total')
-    ) {
-      if (colMap.totalIdx >= 0 && cells[colMap.totalIdx]) {
-        const candidate = parseMoneyToCents(cells[colMap.totalIdx]);
-        if (candidate > 0) footerTotalCents = candidate;
-      } else {
-        // Look for the rightmost monetary cell in the footer row
-        for (let c = cells.length - 1; c >= 0; c--) {
-          if (/\d+[,.]\d{2}/.test(cells[c])) {
-            footerTotalCents = parseMoneyToCents(cells[c]);
-            break;
-          }
+    if (colMap.totalIdx >= 0 && cells[colMap.totalIdx] && /\d/.test(cells[colMap.totalIdx])) {
+      const candidate = parseMoneyToCents(cells[colMap.totalIdx]);
+      if (candidate > 0) footerTotalCents = candidate;
+    } else {
+      for (let c = cells.length - 1; c >= 0; c--) {
+        if (/\d+[,.]\d{2}/.test(cells[c])) {
+          footerTotalCents = parseMoneyToCents(cells[c]);
+          break;
         }
       }
     }
   }
 
-  // Check internal accounting integrity + footer divergence
   const accountingCheck = grossCents - discountCents + surchargeCents + serviceFeeCents;
   const internalDivergence = totalCents - accountingCheck;
   const footerDivergence = footerTotalCents !== null ? footerTotalCents - totalCents : 0;
@@ -474,6 +486,7 @@ export function parseGarcomWebCsv(
     totalCents,
     footerTotalCents,
     divergenceCents,
+    fileHash,
     warnings,
   };
 }
@@ -493,10 +506,6 @@ function formatMillisToBr(millis: number): string {
   return `${intPart},${fracPart}`;
 }
 
-/**
- * Generates an authentic Garçom Web "Listagem de Venda Avulso" sample CSV for Hassan Cozinha Árabe
- * with exact integer-cent totals and R$ 0,00 divergence.
- */
 export function generateSampleHassanCsv(mode: 'quarter' | 'march_replacement' = 'quarter'): {
   filename: string;
   buffer: Buffer;
@@ -533,11 +542,12 @@ export function generateSampleHassanCsv(mode: 'quarter' | 'march_replacement' = 
   const startLabel = mode === 'quarter' ? '01/01/2026' : '01/03/2026';
   const endLabel = '31/03/2026';
 
-  lines.push('HASSAN COZINHA ARABE');
+  lines.push('Empresa: HASSAN COZINHA ARABE');
   lines.push('Listagem de Venda Avulso');
-  lines.push(`Período: ${startLabel} a ${endLabel}`);
-  lines.push('Data;Código;Produto;Vendedor;Mesa;Unidade;Qtde;Valor Bruto;Descontos;Acréscimos;Após Descontos;Taxa de Serviço;Total com Serviço');
+  lines.push(`Período ${startLabel} à ${endLabel}`);
+  lines.push('Código;Descrição;;Cfop;Valor Unitário;Qtd;Und;Vendedor;Data;SubTotal;Desconto;Acréscimo;Total;Serviço;Nº Pessoas;;T.com Serviço;Mesa / Cartao;;%');
 
+  let totalQty = 0;
   let totalGross = 0;
   let totalDiscount = 0;
   let totalSurcharge = 0;
@@ -581,6 +591,7 @@ export function generateSampleHassanCsv(mode: 'quarter' | 'march_replacement' = 
       const serviceCents = hasService ? Math.round(netCents * 0.1) : 0;
       const totalCents = netCents + serviceCents;
 
+      totalQty += qtyMillis;
       totalGross += grossCents;
       totalDiscount += discountCents;
       totalSurcharge += surchargeCents;
@@ -590,19 +601,26 @@ export function generateSampleHassanCsv(mode: 'quarter' | 'march_replacement' = 
 
       lines.push(
         [
-          brDate,
           product.code,
           product.name,
-          seller,
-          table,
-          product.unit,
+          '',
+          '5102',
+          formatCentsToBrl(product.priceCents),
           formatMillisToBr(qtyMillis),
+          product.unit,
+          seller,
+          brDate,
           formatCentsToBrl(grossCents),
           formatCentsToBrl(discountCents),
           formatCentsToBrl(surchargeCents),
           formatCentsToBrl(netCents),
           formatCentsToBrl(serviceCents),
+          '1',
+          '',
           formatCentsToBrl(totalCents),
+          table,
+          '',
+          '0,00',
         ].join(';')
       );
     }
@@ -610,10 +628,12 @@ export function generateSampleHassanCsv(mode: 'quarter' | 'march_replacement' = 
 
   lines.push(
     [
-      'Totais',
       '',
       '',
       '',
+      '',
+      '',
+      formatMillisToBr(totalQty),
       '',
       '',
       '',
@@ -622,7 +642,12 @@ export function generateSampleHassanCsv(mode: 'quarter' | 'march_replacement' = 
       formatCentsToBrl(totalSurcharge),
       formatCentsToBrl(totalNet),
       formatCentsToBrl(totalService),
+      '',
+      '',
       formatCentsToBrl(grandTotal),
+      '',
+      '',
+      '',
     ].join(';')
   );
 

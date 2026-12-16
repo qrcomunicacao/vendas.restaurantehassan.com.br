@@ -1,7 +1,13 @@
+export type UserRole = 'admin' | 'manager' | 'viewer';
+
 export interface PublicUser {
   id: number;
+  name: string;
   email: string;
-  role: string;
+  role: UserRole;
+  active: boolean;
+  created_at: string;
+  last_login_at: string | null;
 }
 
 export interface SystemStatus {
@@ -10,12 +16,15 @@ export interface SystemStatus {
   hostingerConfigured: boolean;
   connected: boolean;
   errorMessage?: string;
+  mysqlWarning?: string;
+  outboundIp?: string;
   restaurantName: string;
   reportCompany: string;
   needsSetup: boolean;
   setupKeyRequired: boolean;
   totalSalesRows: number;
   totalImports: number;
+  initialSeedAvailable: boolean;
 }
 
 export interface SaleSampleRow {
@@ -53,6 +62,7 @@ export interface CsvPreviewSummary {
   totalCents: number;
   footerTotalCents: number | null;
   divergenceCents: number;
+  fileHash: string;
   unitsBreakdown: Array<{ unit: string; quantityMillis: number }>;
   warnings: string[];
   sampleRows: SaleSampleRow[];
@@ -74,6 +84,7 @@ export interface ImportRecord {
   service_fee_cents: number;
   total_cents: number;
   divergence_cents: number;
+  file_hash?: string;
   status: string;
   imported_by: string;
   created_at: string;
@@ -90,6 +101,7 @@ export interface DashboardFilters {
 export interface DashboardPayload {
   summary: {
     rowCount: number;
+    productCodesCount: number;
     grossCents: number;
     discountCents: number;
     surchargeCents: number;

@@ -71,10 +71,10 @@ export const DatabaseGuideView: React.FC<DatabaseGuideViewProps> = ({
                   <CheckCircle2 className="w-4 h-4" />
                   MySQL Hostinger ativo
                 </span>
-              ) : systemStatus.mode === 'mysql_error' ? (
-                <span className="inline-flex items-center gap-1.5 font-medium text-[#B91C1C]">
+              ) : systemStatus.mysqlWarning ? (
+                <span className="inline-flex items-center gap-1.5 font-medium text-[#B45309]">
                   <AlertTriangle className="w-4 h-4" />
-                  Erro ao conectar no MySQL
+                  Aguardando liberação MySQL
                 </span>
               ) : (
                 <span className="font-medium text-[#B45309]">
@@ -105,19 +105,38 @@ export const DatabaseGuideView: React.FC<DatabaseGuideViewProps> = ({
             </div>
           </div>
 
+          {systemStatus.mysqlWarning && (
+            <div className="p-4 rounded-lg bg-[#FFFBEB] border border-[#FDE68A] text-xs text-[#92400E] space-y-1.5 leading-relaxed">
+              <p className="font-semibold">Retorno do servidor MySQL da Hostinger:</p>
+              <p className="font-mono break-all">{systemStatus.mysqlWarning}</p>
+              {systemStatus.outboundIp && (
+                <p>
+                  IP de saída detectado: <span className="font-mono font-semibold">{systemStatus.outboundIp}</span>
+                </p>
+              )}
+            </div>
+          )}
+
           {systemStatus.mode !== 'hostinger_mysql' && (
             <div className="border-t border-[#E5DFD5] pt-4 text-xs text-[#57534E] space-y-2 leading-relaxed">
               <p className="font-semibold text-[#1C1917]">
                 Como ativar o MySQL da Hostinger nesta aplicação:
               </p>
               <p>
-                1. No hPanel da Hostinger, acesse <strong>Bancos de Dados → MySQL Remoto</strong> e habilite o acesso remoto (ou adicione o host/IP permitido).
+                1. No hPanel da Hostinger, acesse <strong>Bancos de Dados → MySQL Remoto</strong>, selecione o banco e adicione{' '}
+                <span className="font-mono font-semibold">%</span> (Qualquer Host)
+                {systemStatus.outboundIp ? (
+                  <>
+                    {' '}
+                    ou o IP <span className="font-mono font-semibold">{systemStatus.outboundIp}</span>
+                  </>
+                ) : null}.
               </p>
               <p>
-                2. Nas configurações de <strong>Secrets</strong> deste ambiente, adicione as variáveis de servidor: <span className="font-mono">MYSQL_HOST</span>, <span className="font-mono">MYSQL_PORT</span> (3306), <span className="font-mono">MYSQL_DATABASE</span>, <span className="font-mono">MYSQL_USER</span> e <span className="font-mono">MYSQL_PASSWORD</span>.
+                2. Confira nos <strong>Secrets</strong> deste ambiente se <span className="font-mono">MYSQL_HOST</span>, <span className="font-mono">MYSQL_PORT</span> (3306), <span className="font-mono">MYSQL_DATABASE</span>, <span className="font-mono">MYSQL_USER</span> e <span className="font-mono">MYSQL_PASSWORD</span> estão exatamente como no hPanel.
               </p>
               <p>
-                3. As tabelas <span className="font-mono">users</span>, <span className="font-mono">sales</span>, <span className="font-mono">imports</span> e <span className="font-mono">import_lock</span> são criadas automaticamente na primeira conexão bem-sucedida.
+                3. Clique em <strong>Verificar conexão agora</strong> no topo desta página; as tabelas <span className="font-mono">users</span>, <span className="font-mono">sales</span>, <span className="font-mono">imports</span> e <span className="font-mono">import_lock</span> são criadas automaticamente.
               </p>
             </div>
           )}

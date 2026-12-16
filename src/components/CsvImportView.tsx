@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Calendar,
   CheckCircle2,
+  DatabaseBackup,
   FileSpreadsheet,
   FlaskConical,
   RefreshCw,
@@ -16,10 +17,16 @@ import {
   formatIntegerBR,
   formatMillisQty,
 } from '../lib/format';
-import type { CsvPreviewSummary, ImportRecord, SystemStatus } from '../types';
+import type {
+  CsvPreviewSummary,
+  ImportRecord,
+  SystemStatus,
+  UserRole,
+} from '../types';
 
 interface CsvImportViewProps {
   token: string;
+  userRole: UserRole;
   systemStatus: SystemStatus;
   hasExistingData: boolean;
   onImportCommitted: (record: ImportRecord) => Promise<void>;
@@ -28,6 +35,7 @@ interface CsvImportViewProps {
 
 export const CsvImportView: React.FC<CsvImportViewProps> = ({
   token,
+  userRole,
   systemStatus,
   hasExistingData,
   onImportCommitted,
@@ -37,13 +45,19 @@ export const CsvImportView: React.FC<CsvImportViewProps> = ({
   const [dragging, setDragging] = useState(false);
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [committing, setCommitting] = useState(false);
+  const [restoringSeed, setRestoringSeed] = useState(false);
+  const [confirmSeedRestore, setConfirmSeedRestore] = useState(false);
+  const [confirmedUpload, setConfirmedUpload] = useState(false);
   const [preview, setPreview] = useState<CsvPreviewSummary | null>(null);
   const [committedRecord, setCommittedRecord] = useState<ImportRecord | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const canImport = userRole === 'admin' || userRole === 'manager';
+
   const handleFile = async (file: File) => {
     setError(null);
     setCommittedRecord(null);
+    setConfirmedUpload(false);
     setLoadingPreview(true);
     try {
       const result = await api.previewCsv(token, file);
@@ -61,6 +75,7 @@ export const CsvImportView: React.FC<CsvImportViewProps> = ({
   const handleSampleLoad = async (mode: 'quarter' | 'march_replacement') => {
     setError(null);
     setCommittedRecord(null);
+    setConfirmedUpload(false);
     setLoadingPreview(true);
     try {
       const result = await api.previewSampleCsv(token, mode);
@@ -76,13 +91,14 @@ export const CsvImportView: React.FC<CsvImportViewProps> = ({
   };
 
   const handleConfirmImport = async () => {
-    if (!preview) return;
+    if (!preview || !confirmedUpload) return;
     setError(null);
     setCommitting(true);
     try {
-      const record = await api.commitImport(token, preview.previewId);
+      const record = await api.commitImport(token, preview.previewId, confirmedUpload);
       setCommittedRecord(record);
       setPreview(null);
+      setConfirmedUpload(false);
       await onImportCommitted(record);
     } catch (err) {
       setError(
@@ -92,6 +108,46 @@ export const CsvImportView: React.FC<CsvImportViewProps> = ({
       setCommitting(false);
     }
   };
+
+  const handleRestoreInitialSeed = async () => {
+    setError(null);
+    setCommittedRecord(null);
+    setRestoringSeed(true);
+    try {
+      const record = await api.seedInitialBase(token);
+      setCommittedRecord(record);
+      setConfirmSeedRestore(false);
+      await onImportCommitted(record);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Erro ao restaurar base inicial no banco.'
+      );
+    } finally {
+      setRestoringSeed(false);
+    }
+  };
+
+  if (!canImport) {
+    return (
+      <div className="bg-white border border-[#E5DFD5] rounded-xl p-6 sm:p-10 max-w-2xl mx-auto text-center space-y-4">
+        <h1 className="font-display text-2xl font-semibold text-[#1C1917]">
+          Acesso somente leitura
+        </h1>
+        <p className="text-sm text-[#57534E]">
+          Seu perfil de visualizador permite consultar todos os indicadores e exportar seleções, mas apenas administradores e gerentes podem importar novos CSVs.
+        </p>
+        <button
+          type="button"
+          onClick={onNavigateDashboard}
+          className="min-h-[44px] px-5 py-2 text-sm font-medium text-white bg-[#B45309] hover:bg-[#92400E] rounded-lg cursor-pointer"
+        >
+          Voltar para Visão Geral
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -124,7 +180,7 @@ export const CsvImportView: React.FC<CsvImportViewProps> = ({
       )}
 
       {committedRecord && (
-        <div className="bg-white border border-[#BBF7D0] rounded-xl p-6 space-y-4">
+        <div className="bg-white border border-[#BBF7D0] rounded-xl p-5 sm:p-6 space-y-4">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="flex items-start gap-3">
               <CheckCircle2 className="w-5 h-5 text-[#15803D] shrink-0 mt-0.5" />
@@ -143,7 +199,7 @@ export const CsvImportView: React.FC<CsvImportViewProps> = ({
             <button
               type="button"
               onClick={onNavigateDashboard}
-              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-[#B45309] hover:bg-[#92400E] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium text-white bg-[#B45309] hover:bg-[#92400E] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               Abrir Dashboard
               <ArrowRight className="w-4 h-4" />
@@ -185,7 +241,7 @@ export const CsvImportView: React.FC<CsvImportViewProps> = ({
 
       {!preview ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          <div className="lg:col-span-8 bg-white border border-[#E5DFD5] rounded-xl p-6 space-y-6">
+          <div className="lg:col-span-8 bg-white border border-[#E5DFD5] rounded-xl p-5 sm:p-6 space-y-6">
             <div
               onDragOver={(e) => {
                 e.preventDefault();
@@ -198,7 +254,7 @@ export const CsvImportView: React.FC<CsvImportViewProps> = ({
                 const dropped = e.dataTransfer.files?.[0];
                 if (dropped) void handleFile(dropped);
               }}
-              className={`border border-dashed rounded-xl p-8 sm:p-12 text-center transition-colors ${
+              className={`border border-dashed rounded-xl p-6 sm:p-12 text-center transition-colors ${
                 dragging
                   ? 'border-[#B45309] bg-[#FEF3C7]/25'
                   : 'border-[#D6CFC5] bg-[#FAF8F5]'
@@ -229,10 +285,10 @@ export const CsvImportView: React.FC<CsvImportViewProps> = ({
                   <h2 className="font-display text-lg font-semibold text-[#1C1917]">
                     {loadingPreview
                       ? 'Validando estrutura e somando centavos...'
-                      : 'Arraste o CSV do Garçom Web aqui'}
+                      : 'Envie ou arraste o CSV do Garçom Web'}
                   </h2>
                   <p className="text-sm text-[#78716C]">
-                    Formato aceito: Listagem de Venda Avulso (.csv até 15 MiB, UTF-8 ou Windows-1252).
+                    Listagem de Venda Avulso (.csv até 15 MiB, UTF-8 ou Windows-1252).
                   </p>
                 </div>
 
@@ -241,7 +297,7 @@ export const CsvImportView: React.FC<CsvImportViewProps> = ({
                     type="button"
                     disabled={loadingPreview}
                     onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-[#B45309] hover:bg-[#92400E] disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                    className="w-full sm:w-auto min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-[#B45309] hover:bg-[#92400E] disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                   >
                     <FileSpreadsheet className="w-4 h-4" />
                     Selecionar arquivo CSV
@@ -250,40 +306,91 @@ export const CsvImportView: React.FC<CsvImportViewProps> = ({
               </div>
             </div>
 
+            {systemStatus.initialSeedAvailable && (
+              <div className="border-t border-[#E5DFD5] pt-5 flex flex-wrap items-center justify-between gap-4">
+                <div className="space-y-0.5 max-w-md">
+                  <p className="text-sm font-medium text-[#1C1917]">
+                    Base inicial histórica (21.529 lançamentos)
+                  </p>
+                  <p className="text-xs text-[#78716C]">
+                    Regrava os registros históricos originais armazenados no servidor para o período de 2026 sem depender do CSV local.
+                  </p>
+                </div>
+
+                {!confirmSeedRestore ? (
+                  <button
+                    type="button"
+                    disabled={restoringSeed || loadingPreview}
+                    onClick={() => setConfirmSeedRestore(true)}
+                    className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-medium text-[#1C1917] bg-[#FAF8F5] hover:bg-[#F3EFE8] border border-[#E5DFD5] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    <DatabaseBackup className="w-4 h-4 text-[#B45309]" />
+                    Restaurar base inicial (21.529 lançamentos)
+                  </button>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={restoringSeed}
+                      onClick={() => setConfirmSeedRestore(false)}
+                      className="min-h-[44px] px-3.5 py-2 text-xs text-[#57534E] bg-white border border-[#E5DFD5] rounded-lg cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      disabled={restoringSeed}
+                      onClick={() => void handleRestoreInitialSeed()}
+                      className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[#B45309] hover:bg-[#92400E] rounded-lg cursor-pointer"
+                    >
+                      {restoringSeed ? (
+                        <>
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                          Gravando 21.529 registros...
+                        </>
+                      ) : (
+                        'Confirmar restauração no banco'
+                      )}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="border-t border-[#E5DFD5] pt-5 flex flex-wrap items-center justify-between gap-4">
-              <div className="space-y-0.5">
+              <div className="space-y-0.5 max-w-md">
                 <p className="text-sm font-medium text-[#1C1917]">
-                  Ainda não está com o arquivo 2026-03.csv em mãos?
+                  Simulação em dados sintéticos de teste
                 </p>
                 <p className="text-xs text-[#78716C]">
-                  Gere um arquivo de teste compatível com o layout do Hassan para validar o importador e a substituição por período.
+                  Gere um CSV sintético no layout homologado de 20 colunas para testar o fluxo de validação sem tocar em arquivos reais.
                 </p>
               </div>
-              <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
                 <button
                   type="button"
-                  disabled={loadingPreview}
+                  disabled={loadingPreview || restoringSeed}
                   onClick={() => void handleSampleLoad('quarter')}
-                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-[#1C1917] bg-[#FAF8F5] hover:bg-[#F3EFE8] border border-[#E5DFD5] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                  className="flex-1 sm:flex-initial min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-medium text-[#1C1917] bg-[#FAF8F5] hover:bg-[#F3EFE8] border border-[#E5DFD5] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <FlaskConical className="w-3.5 h-3.5 text-[#B45309]" />
-                  Carregar dados de teste (Jan–Mar 2026)
+                  Simular Jan–Mar 2026
                 </button>
                 {hasExistingData && (
                   <button
                     type="button"
-                    disabled={loadingPreview}
+                    disabled={loadingPreview || restoringSeed}
                     onClick={() => void handleSampleLoad('march_replacement')}
-                    className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-[#1C1917] bg-[#FAF8F5] hover:bg-[#F3EFE8] border border-[#E5DFD5] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                    className="flex-1 sm:flex-initial min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-medium text-[#1C1917] bg-[#FAF8F5] hover:bg-[#F3EFE8] border border-[#E5DFD5] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                   >
-                    Simular reimportação (Março 2026)
+                    Simular Março 2026
                   </button>
                 )}
               </div>
             </div>
           </div>
 
-          <aside className="lg:col-span-4 bg-white border border-[#E5DFD5] rounded-xl p-6 space-y-4">
+          <aside className="lg:col-span-4 bg-white border border-[#E5DFD5] rounded-xl p-5 sm:p-6 space-y-4">
             <h3 className="font-display text-base font-semibold text-[#1C1917]">
               Regras de prevenção de duplicidade
             </h3>
@@ -310,7 +417,7 @@ export const CsvImportView: React.FC<CsvImportViewProps> = ({
           </aside>
         </div>
       ) : (
-        <div className="bg-white border border-[#E5DFD5] rounded-xl p-6 space-y-6">
+        <div className="bg-white border border-[#E5DFD5] rounded-xl p-5 sm:p-6 space-y-6">
           <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#E5DFD5] pb-5">
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2 text-xs text-[#78716C]">
@@ -319,26 +426,31 @@ export const CsvImportView: React.FC<CsvImportViewProps> = ({
                 <span className="font-mono">{preview.filename}</span>
                 <span aria-hidden="true">·</span>
                 <span>{preview.companyName}</span>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono">SHA-256: {preview.fileHash.slice(0, 12)}</span>
               </div>
               <h2 className="font-display text-xl font-semibold text-[#1C1917]">
                 Conferência financeira antes da gravação
               </h2>
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
               <button
                 type="button"
                 disabled={committing}
-                onClick={() => setPreview(null)}
-                className="px-4 py-2 text-sm font-medium text-[#57534E] bg-[#FAF8F5] hover:bg-[#F3EFE8] border border-[#E5DFD5] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                onClick={() => {
+                  setPreview(null);
+                  setConfirmedUpload(false);
+                }}
+                className="flex-1 sm:flex-initial min-h-[44px] px-4 py-2 text-sm font-medium text-[#57534E] bg-[#FAF8F5] hover:bg-[#F3EFE8] border border-[#E5DFD5] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
               >
-                Cancelar e escolher outro
+                Cancelar
               </button>
               <button
                 type="button"
-                disabled={committing}
+                disabled={committing || !confirmedUpload}
                 onClick={() => void handleConfirmImport()}
-                className="inline-flex items-center gap-2 px-5 py-2 text-sm font-medium text-white bg-[#B45309] hover:bg-[#92400E] disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                className="flex-1 sm:flex-initial min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2 text-sm font-medium text-white bg-[#B45309] hover:bg-[#92400E] disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
               >
                 {committing ? (
                   <>
@@ -351,6 +463,20 @@ export const CsvImportView: React.FC<CsvImportViewProps> = ({
               </button>
             </div>
           </div>
+
+          {/* Mandatory confirmation checkbox */}
+          <label className="flex items-start gap-3 p-4 rounded-lg bg-[#FAF8F5] border border-[#E5DFD5] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={confirmedUpload}
+              onChange={(e) => setConfirmedUpload(e.target.checked)}
+              className="mt-0.5 w-4 h-4 accent-[#B45309] shrink-0"
+            />
+            <span className="text-xs sm:text-sm text-[#1C1917] leading-relaxed">
+              Confirmo que este CSV pertence ao restaurante configurado e contém{' '}
+              <strong>todos os lançamentos completos do período</strong> (sem filtros de produto, vendedor ou mesa).
+            </span>
+          </label>
 
           {/* Period & Replacement Banner */}
           <div

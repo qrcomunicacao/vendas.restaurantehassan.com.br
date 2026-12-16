@@ -59,23 +59,92 @@ export const ProductsView: React.FC<ProductsViewProps> = ({
             Ranking completo de produtos
           </h1>
           <p className="text-sm text-[#57534E] mt-1">
-            Quantidades agrupadas separadamente por unidade (un, kg). Clique em um produto para filtrar toda a dashboard.
+            Quantidades agrupadas separadamente por unidade (un, kg). Toque em um produto para filtrar toda a dashboard.
           </p>
         </div>
 
-        <div className="relative w-full sm:w-72">
-          <Search className="w-4 h-4 text-[#78716C] absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Buscar produto ou código..."
-            className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-[#E5DFD5] rounded-lg focus:outline-none focus:border-[#B45309]"
-          />
+        <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+          <div className="relative flex-1 sm:w-72">
+            <Search className="w-4 h-4 text-[#78716C] absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Buscar produto ou código..."
+              className="w-full min-h-[44px] pl-9 pr-3 py-2 text-base sm:text-sm bg-white border border-[#E5DFD5] rounded-lg focus:outline-none focus:border-[#B45309]"
+            />
+          </div>
+          <select
+            aria-label="Ordenar produtos por"
+            value={sortBy}
+            onChange={(e) => {
+              setSortBy(e.target.value as SortKey);
+              setSortAsc(false);
+            }}
+            className="md:hidden min-h-[44px] px-3 py-2 text-sm bg-white border border-[#E5DFD5] rounded-lg"
+          >
+            <option value="netCents">Maior líquido</option>
+            <option value="quantityMillis">Maior quantidade</option>
+            <option value="grossCents">Maior bruto</option>
+            <option value="discountCents">Maior desconto</option>
+          </select>
         </div>
       </div>
 
-      <div className="bg-white border border-[#E5DFD5] rounded-xl overflow-hidden">
+      {/* Mobile Card List (< md) */}
+      <div className="space-y-3 md:hidden">
+        {products.length === 0 ? (
+          <div className="bg-white border border-[#E5DFD5] rounded-xl p-8 text-center text-sm text-[#78716C]">
+            Nenhum produto encontrado.
+          </div>
+        ) : (
+          products.map((p, idx) => (
+            <button
+              key={`${p.productCode}-${p.productName}-${p.unit}`}
+              type="button"
+              onClick={() => onSelectProduct(p.productName)}
+              className="w-full text-left bg-white border border-[#E5DFD5] rounded-xl p-4 space-y-2.5 hover:border-[#B45309] transition-colors cursor-pointer"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <span className="font-mono tabular-nums text-[11px] text-[#78716C] block">
+                    #{String(idx + 1).padStart(2, '0')} · Cód. {p.productCode || '—'}
+                  </span>
+                  <span className="font-medium text-sm text-[#1C1917] block">
+                    {p.productName}
+                  </span>
+                </div>
+                <span className="font-mono tabular-nums text-sm font-semibold text-[#B45309] shrink-0">
+                  {formatCentsBRL(p.netCents)}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-2 pt-2 border-t border-[#E5DFD5] text-xs">
+                <div>
+                  <span className="text-[#78716C] block">Qtde</span>
+                  <span className="font-mono tabular-nums text-[#1C1917]">
+                    {formatMillisQty(p.quantityMillis, p.unit)}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[#78716C] block">Descontos</span>
+                  <span className="font-mono tabular-nums text-[#B91C1C]">
+                    {formatCentsBRL(p.discountCents)}
+                  </span>
+                </div>
+                <div className="text-right">
+                  <span className="text-[#78716C] block">Part.</span>
+                  <span className="font-mono tabular-nums text-[#1C1917]">
+                    {formatPercent(p.netCents, totalNet)}
+                  </span>
+                </div>
+              </div>
+            </button>
+          ))
+        )}
+      </div>
+
+      {/* Desktop Table (>= md) */}
+      <div className="hidden md:block bg-white border border-[#E5DFD5] rounded-xl overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs sm:text-sm">
             <thead className="bg-[#FAF8F5] border-b border-[#E5DFD5] text-[#57534E]">
