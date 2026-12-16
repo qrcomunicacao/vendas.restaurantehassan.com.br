@@ -1,0 +1,4 @@
+Options -Indexes
+<FilesMatch "^(config(\.example)?\.php|parser\.php|schema\.sql|README\.md|test-parser\.php)$">
+ Require all denied
+</FilesMatch>

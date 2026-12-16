@@ -1,0 +1,185 @@
+import React, { useMemo, useState } from 'react';
+import { ArrowDownUp, Search } from 'lucide-react';
+import {
+  formatCentsBRL,
+  formatIntegerBR,
+  formatMillisQty,
+  formatPercent,
+} from '../lib/format';
+import type { DashboardPayload } from '../types';
+
+interface ProductsViewProps {
+  data: DashboardPayload | null;
+  onSelectProduct: (productName: string) => void;
+}
+
+type SortKey = 'netCents' | 'quantityMillis' | 'discountCents' | 'grossCents';
+
+export const ProductsView: React.FC<ProductsViewProps> = ({
+  data,
+  onSelectProduct,
+}) => {
+  const [query, setQuery] = useState('');
+  const [sortBy, setSortBy] = useState<SortKey>('netCents');
+  const [sortAsc, setSortAsc] = useState(false);
+
+  const products = useMemo(() => {
+    const list = data?.topProducts || [];
+    const q = query.trim().toLowerCase();
+    const filtered = q
+      ? list.filter(
+          (p) =>
+            p.productName.toLowerCase().includes(q) ||
+            p.productCode.toLowerCase().includes(q)
+        )
+      : list;
+
+    return [...filtered].sort((a, b) => {
+      const diff = a[sortBy] - b[sortBy];
+      return sortAsc ? diff : -diff;
+    });
+  }, [data, query, sortBy, sortAsc]);
+
+  const totalNet = data?.summary.netCents || 0;
+
+  const toggleSort = (key: SortKey) => {
+    if (sortBy === key) {
+      setSortAsc(!sortAsc);
+    } else {
+      setSortBy(key);
+      setSortAsc(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#E5DFD5] pb-5">
+        <div>
+          <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#1C1917]">
+            Ranking completo de produtos
+          </h1>
+          <p className="text-sm text-[#57534E] mt-1">
+            Quantidades agrupadas separadamente por unidade (un, kg). Clique em um produto para filtrar toda a dashboard.
+          </p>
+        </div>
+
+        <div className="relative w-full sm:w-72">
+          <Search className="w-4 h-4 text-[#78716C] absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Buscar produto ou código..."
+            className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-[#E5DFD5] rounded-lg focus:outline-none focus:border-[#B45309]"
+          />
+        </div>
+      </div>
+
+      <div className="bg-white border border-[#E5DFD5] rounded-xl overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs sm:text-sm">
+            <thead className="bg-[#FAF8F5] border-b border-[#E5DFD5] text-[#57534E]">
+              <tr>
+                <th className="py-3 px-4 font-medium">#</th>
+                <th className="py-3 px-4 font-medium">Código</th>
+                <th className="py-3 px-4 font-medium">Produto</th>
+                <th className="py-3 px-4 font-medium text-right">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('quantityMillis')}
+                    className="inline-flex items-center gap-1 hover:text-[#1C1917] cursor-pointer"
+                  >
+                    Quantidade
+                    <ArrowDownUp className="w-3.5 h-3.5" />
+                  </button>
+                </th>
+                <th className="py-3 px-4 font-medium text-right">Lanç.</th>
+                <th className="py-3 px-4 font-medium text-right">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('grossCents')}
+                    className="inline-flex items-center gap-1 hover:text-[#1C1917] cursor-pointer"
+                  >
+                    Bruto
+                    <ArrowDownUp className="w-3.5 h-3.5" />
+                  </button>
+                </th>
+                <th className="py-3 px-4 font-medium text-right">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('discountCents')}
+                    className="inline-flex items-center gap-1 hover:text-[#1C1917] cursor-pointer"
+                  >
+                    Descontos
+                    <ArrowDownUp className="w-3.5 h-3.5" />
+                  </button>
+                </th>
+                <th className="py-3 px-4 font-medium text-right">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('netCents')}
+                    className="inline-flex items-center gap-1 hover:text-[#1C1917] cursor-pointer"
+                  >
+                    Líquido
+                    <ArrowDownUp className="w-3.5 h-3.5" />
+                  </button>
+                </th>
+                <th className="py-3 px-4 font-medium text-right">Part.</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#E5DFD5]">
+              {products.length === 0 ? (
+                <tr>
+                  <td colSpan={9} className="py-10 text-center text-[#78716C]">
+                    Nenhum produto encontrado.
+                  </td>
+                </tr>
+              ) : (
+                products.map((p, idx) => (
+                  <tr
+                    key={`${p.productCode}-${p.productName}-${p.unit}`}
+                    className="hover:bg-[#FAF8F5]"
+                  >
+                    <td className="py-2.5 px-4 font-mono tabular-nums text-xs text-[#78716C]">
+                      {String(idx + 1).padStart(2, '0')}
+                    </td>
+                    <td className="py-2.5 px-4 font-mono tabular-nums text-xs text-[#78716C]">
+                      {p.productCode || '—'}
+                    </td>
+                    <td className="py-2.5 px-4 font-medium text-[#1C1917]">
+                      <button
+                        type="button"
+                        onClick={() => onSelectProduct(p.productName)}
+                        className="text-left hover:text-[#B45309] transition-colors cursor-pointer"
+                      >
+                        {p.productName}
+                      </button>
+                    </td>
+                    <td className="py-2.5 px-4 font-mono tabular-nums text-right whitespace-nowrap text-[#57534E]">
+                      {formatMillisQty(p.quantityMillis, p.unit)}
+                    </td>
+                    <td className="py-2.5 px-4 font-mono tabular-nums text-right text-[#57534E]">
+                      {formatIntegerBR(p.rowCount)}
+                    </td>
+                    <td className="py-2.5 px-4 font-mono tabular-nums text-right whitespace-nowrap">
+                      {formatCentsBRL(p.grossCents)}
+                    </td>
+                    <td className="py-2.5 px-4 font-mono tabular-nums text-right whitespace-nowrap text-[#B91C1C]">
+                      {formatCentsBRL(p.discountCents)}
+                    </td>
+                    <td className="py-2.5 px-4 font-mono tabular-nums text-right whitespace-nowrap font-semibold text-[#1C1917]">
+                      {formatCentsBRL(p.netCents)}
+                    </td>
+                    <td className="py-2.5 px-4 font-mono tabular-nums text-right text-[#78716C]">
+                      {formatPercent(p.netCents, totalNet)}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+};

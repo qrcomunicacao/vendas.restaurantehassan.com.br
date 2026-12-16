@@ -1,0 +1,6 @@
+{
+  "name": "QR Food Analytics 4.0",
+  "description": "Sistema analítico e importador de relatórios Garçom Web para Hassan Cozinha Árabe com persistência MySQL.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
